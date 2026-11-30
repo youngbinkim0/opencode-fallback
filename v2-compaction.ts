@@ -297,7 +297,6 @@ export async function installV2CompactionFallback(
 		let succeeded = false
 		try {
 			const admission = ctx.session.create({
-				parentID,
 				title: "Compaction fallback",
 				agent: options.childAgent?.(parentAgent) ?? parentAgent,
 				model: parseModel(model),

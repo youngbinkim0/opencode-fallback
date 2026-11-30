@@ -230,8 +230,9 @@ describe("v2 compaction fallback", () => {
 		await f.setHandle()
 		const event = f.parentEvent()
 		await f.compaction(event)
+		// A child with a parent reports back when it finishes, which wakes the parent for another turn.
+		expect(f.created[0].parentID).toBeUndefined()
 		expect(f.created[0]).toMatchObject({
-			parentID: "parent",
 			agent: "build",
 			model: { id: "primary", providerID: "provider" },
 			permissions: DENY_ALL,
