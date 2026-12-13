@@ -97,7 +97,7 @@ export async function setupV2(ctx: Plugin.Context) {
 	let disposed = false
 	let streamHealthy = true
 	let compaction: V2CompactionFallback | undefined
-	// "provider/model" → variant IDs for enabled models. undefined means the
+	// "provider/catalog-id" → variant IDs for enabled models. undefined means the
 	// inventory is untrusted, so no candidate is verified and native retry is kept.
 	let inventory: Map<string, Set<string>> | undefined
 	let inventoryUpdatedAt = 0
@@ -111,7 +111,7 @@ export async function setupV2(ctx: Plugin.Context) {
 				const lookupSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
 				const { data } = await withSignal(ctx.model.list({ location: { directory: ctx.location.directory } }), lookupSignal)
 				inventory = new Map(data.filter((model) => model.enabled).map((model) => [
-					`${model.providerID}/${model.modelID}`,
+					`${model.providerID}/${model.id}`,
 					new Set(model.variants.map((variant) => variant.id)),
 				]))
 			} catch (error) {

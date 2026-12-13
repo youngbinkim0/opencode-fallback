@@ -7,6 +7,7 @@ import type { OpenCodeEvent } from "@opencode/client"
 import type { SessionHooks } from "@opencode/plugin/promise/session"
 import type { AgentEditor } from "@opencode/plugin/promise/agent"
 import plugin, { parseModelRef, setupV2 } from "./v2"
+import { FALLBACK_CONTINUATION_PROMPT } from "./continuation-prompt"
 
 type ModelRef = { providerID: string; id: string; variant?: string }
 type PromptArgs = { sessionID: string; text: string; resume: boolean; metadata?: Record<string, unknown> }
@@ -108,11 +109,11 @@ const KNOWN_MODELS = [
 	"backup/explicit", "backup/reloaded", "backup/compaction", "backup/parent",
 ]
 
-function modelInfo(ref: string, enabled = true) {
+function modelInfo(ref: string, enabled = true, upstreamID?: string) {
 	const [providerID, ...rest] = ref.split("/")
-	const modelID = rest.join("/")
+	const id = rest.join("/")
 	return {
-		id: modelID, modelID, providerID, name: modelID, enabled, status: "active",
+		id, modelID: upstreamID ?? `upstream-${id}`, providerID, name: id, enabled, status: "active",
 		variants: ["balanced", "careful", "fast"].map((id) => ({ id })),
 		capabilities: {}, cost: [], limit: { context: 0, output: 0 }, time: { released: 0 },
 	}
@@ -1225,6 +1226,35 @@ describe("setupV2 prompt hook failures", () => {
 })
 
 describe("setupV2 model inventory validation", () => {
+	test.each([
+		["careful", { providerID: "catalog", id: "local-alias", variant: "careful" }],
+		["fast", { providerID: "deepseek", id: "deepseek-v4-pro" }],
+	] as const)("a synthetic limit switches to the first catalog alias only when it offers variant %s", async (variant, expectedModel) => {
+		const fallback_models = [`catalog/local-alias#${variant}`, "deepseek/deepseek-v4-pro"]
+		const upstreamID = "shared-upstream"
+		const f = await fixture({ fallback_models, timeout_seconds: 0 }, [], () => ({
+			data: [
+				modelInfo("provider/primary"),
+				{ ...modelInfo("catalog/local-alias", true, upstreamID), variants: [{ id: "careful" }] },
+				{ ...modelInfo(`catalog/${upstreamID}`, true, upstreamID), variants: [{ id: "fast" }] },
+				modelInfo("deepseek/deepseek-v4-pro", true, "deepseek-v4-pro"),
+			],
+		}))
+		const limit = { ...retryableError, message: "Rate limit for primary" }
+		await invokeContext(f)
+		stepStarted(f)
+		const retry = { ...retryEvent(), error: limit }
+		f.callbacks.get("retry")!(retry)
+		expect(retry.decision).toEqual({ retry: false })
+		failure(f, sessionID, "assistant-1", limit)
+		f.emit("session.execution.failed", { sessionID, error: limit })
+		await until(() => f.prompts.length > 0, "fallback continuation prompt")
+		await settle()
+		expect(f.waits).toHaveLength(1)
+		expect(f.switches).toEqual([{ sessionID, model: expectedModel }])
+		expect(f.prompts).toEqual([expect.objectContaining({ sessionID, text: FALLBACK_CONTINUATION_PROMPT, resume: true })])
+	})
+
 	test("stale configured IDs absent from the host inventory are never switched to", async () => {
 		const f = await fixture({ fallback_models: ["backup/gone", "backup/b"], timeout_seconds: 0 })
 		await invokeContext(f)
